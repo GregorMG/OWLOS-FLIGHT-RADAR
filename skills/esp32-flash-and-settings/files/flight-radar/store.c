@@ -1,9 +1,22 @@
 #include "store.h"
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
+#include "esp_log.h"
 #include "nvs.h"
 
 #define NS "flight"        // nvs namespace
+
+static const char *TAG = "store";
+
+/* the write made, kept by the commit, the handle closed. one refused (the partition full, a flash error) was not
+ * seen before: the setting held until the next start and was gone then. now the log says so (a review of 2026-12-12) */
+static void kept(nvs_handle_t h, esp_err_t set, const char *what)
+{
+    const esp_err_t e = set == ESP_OK ? nvs_commit(h) : set;
+    if (e != ESP_OK) ESP_LOGW(TAG, "%s not kept in the flash: %s", what, esp_err_to_name(e));
+    nvs_close(h);
+}
 
 static int load_blob(const char *ns, const char *key, void *p, size_t len)
 {
@@ -19,9 +32,7 @@ static void save_blob(const char *key, const void *p, size_t len)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, key, p, len);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_blob(h, key, p, len), key);
 }
 
 static void load_str(nvs_handle_t h, const char *key, char *out, size_t cap)
@@ -94,11 +105,10 @@ void store_save_secrets(const secrets_t *s)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "ssid", s->ssid);
-    nvs_set_str(h, "pass", s->pass);
-    nvs_set_str(h, "key", s->key);
-    nvs_commit(h);
-    nvs_close(h);
+    esp_err_t e = nvs_set_str(h, "ssid", s->ssid);
+    if (e == ESP_OK) e = nvs_set_str(h, "pass", s->pass);
+    if (e == ESP_OK) e = nvs_set_str(h, "key", s->key);
+    kept(h, e, "the WiFi and the key");                // their names only: what they hold never goes to the log
 }
 
 /* the first network stays in "ssid" and "pass", where every version looks for it: a board that
@@ -146,9 +156,7 @@ void store_save_screen(int profile)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u8(h, "screen", (uint8_t)profile);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_u8(h, "screen", (uint8_t)profile), "screen");
 }
 
 void store_load_watch(char *text, int cap)
@@ -164,9 +172,7 @@ void store_save_watch(const char *text)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "watch", text);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_str(h, "watch", text), "watch");
 }
 
 /* the LED's settings as the versions before 4 kept them: six events, no WEATHER. version 2 ended
@@ -194,13 +200,26 @@ void store_load_light(light_cfg_t *c)
 
 void store_save_light(const light_cfg_t *c) { save_blob("light", c, sizeof *c); }
 
+/* the radar's options: the "scope" blob as 0.16 wrote it, and TYPE, CARDS and SWEEP as a byte each of their own after it.
+ * a blob that grew would read as the defaults on a board flashed back to an older version, and lose them all */
+_Static_assert(SCOPE_OPT_KEPT == 12, "the \"scope\" blob is 12 bytes in every version before: new options go after it");
+
 void store_load_opt(scope_opt_t *o)
 {
-    if (load_blob(NS, "scope", o, sizeof *o) && o->version == SCOPE_OPT_VERSION) return;
-    scope_opt_defaults(o);
+    if (!load_blob(NS, "scope", o, SCOPE_OPT_KEPT) || o->version != SCOPE_OPT_VERSION) scope_opt_defaults(o);
+    uint8_t type = 0, cards = 0, sweep = 0;
+    o->type = load_blob(NS, "labeltype", &type, sizeof type) && type <= 1 ? type : 0;
+    o->cards = load_blob(NS, "cards", &cards, sizeof cards) && cards <= 1 ? cards : 0;   // never set: SOLID
+    o->sweep = load_blob(NS, "sweep", &sweep, sizeof sweep) && sweep < SWEEPS ? sweep : SWEEP_FULL;
 }
 
-void store_save_opt(const scope_opt_t *o) { save_blob("scope", o, sizeof *o); }
+void store_save_opt(const scope_opt_t *o)
+{
+    save_blob("scope", o, SCOPE_OPT_KEPT);
+    save_blob("labeltype", &o->type, sizeof o->type);
+    save_blob("cards", &o->cards, sizeof o->cards);
+    save_blob("sweep", &o->sweep, sizeof o->sweep);
+}
 
 int store_load_help(void)
 {
@@ -250,6 +269,18 @@ void store_save_night(int step)
     save_blob("night", &v, sizeof v);
 }
 
+int store_load_bl_pwm(void)
+{
+    uint8_t v = 0;
+    return load_blob(NS, "blpwm", &v, sizeof v) && v == 1;
+}
+
+void store_save_bl_pwm(int on)
+{
+    uint8_t v = on ? 1 : 0;
+    save_blob("blpwm", &v, sizeof v);
+}
+
 int store_load_alerts(void)
 {
     uint8_t v = WXA_ALL;                               // never set: all of them, as a fresh board has them
@@ -288,6 +319,95 @@ void store_save_names(int style)
     save_blob("names", &v, sizeof v);
 }
 
+/* SET's WEATHER FOR and LOOK FOR, two bytes of minutes. never set, or one of them not a step of its own: the
+ * weather's turns off and the look's ready for them, as a fresh board has them */
+void store_load_turns(uint8_t *wx, uint8_t *look)
+{
+    uint8_t v[2] = { 0, TURN_LOOK_DEFAULT };
+    if (!load_blob(NS, "turns", v, sizeof v) || ui_turn_step(v[0], 0, 1) < 0 || ui_turn_step(v[1], 0, 0) < 0) {
+        v[0] = 0;
+        v[1] = TURN_LOOK_DEFAULT;
+    }
+    *wx = v[0];
+    *look = v[1];
+}
+
+void store_save_turns(int wx, int look)
+{
+    const uint8_t v[2] = { (uint8_t)wx, (uint8_t)look };
+    save_blob("turns", v, sizeof v);
+}
+
+/* SET's ON SCREEN, one byte, not in the LED's blob (a new version of that one reads as the defaults on a board
+ * flashed back): never set, or not 0 or 1, it is on */
+int store_load_screen_alarm(void)
+{
+    uint8_t v = 1;
+    if (!load_blob(NS, "ledscreen", &v, sizeof v) || v > 1) v = 1;
+    return v;
+}
+
+void store_save_screen_alarm(int on)
+{
+    const uint8_t v = (uint8_t)(on != 0);
+    save_blob("ledscreen", &v, sizeof v);
+}
+
+/* never set, or not a point on the Earth: round home, as a fresh board has it */
+void store_load_sea_at(sea_at_t *a)
+{
+    sea_at_t v;
+    memset(&v, 0, sizeof v);
+    if (!load_blob(NS, "seaat", &v, sizeof v) || !(fabsf(v.lat) <= 90.0f) || !(fabsf(v.lon) <= 180.0f) || v.own > 1)
+        memset(&v, 0, sizeof v);
+    v.place[sizeof v.place - 1] = 0;
+    v.country[sizeof v.country - 1] = 0;
+    *a = v;
+}
+
+void store_save_sea_at(const sea_at_t *a)
+{
+    save_blob("seaat", a, sizeof *a);
+}
+
+int store_load_dome_up(void)
+{
+    int16_t v = 0;
+    if (!load_blob(NS, "domeup", &v, sizeof v) || v < 0 || v > 359) v = 0;
+    return v;
+}
+
+void store_save_dome_up(int up)
+{
+    const int16_t v = (int16_t)up;
+    save_blob("domeup", &v, sizeof v);
+}
+
+int store_load_map_light(void)
+{
+    uint8_t v = 0;
+    if (!load_blob(NS, "maplight", &v, sizeof v) || v > 1) return -1;
+    return v;
+}
+
+void store_save_map_light(int light)
+{
+    const uint8_t v = light ? 1 : 0;
+    save_blob("maplight", &v, sizeof v);
+}
+
+int store_load_map_ships(void)
+{
+    uint8_t v = 0;
+    return load_blob(NS, "mapships", &v, sizeof v) && v == 1;
+}
+
+void store_save_map_ships(int ships)
+{
+    const uint8_t v = ships ? 1 : 0;
+    save_blob("mapships", &v, sizeof v);
+}
+
 uint32_t store_load_ran(void)
 {
     nvs_handle_t h;
@@ -302,7 +422,5 @@ void store_save_ran(uint32_t s)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u32(h, "ran", s);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_u32(h, "ran", s), "ran");
 }

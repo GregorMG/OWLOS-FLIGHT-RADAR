@@ -225,7 +225,9 @@ may still go wrong. A board on the stable never hears of a beta by itself. You p
   comes from into a country and keeps no address, no MAC and no home: `server/README.md`. A page shown is
   counted by day and country, without a cookie. Rusia is not counted.
 - The password and the Flightradar24 key go into the board and stay there. The board never shows them
-  and never sends them back.
+  and never sends them back. They are kept in its flash as they were typed, not encrypted: whoever has
+  the board in hand and a USB cable can read them out. Before you give a board away, flash it with yes
+  to erase.
 
 ## Where to tap
 

@@ -1,6 +1,6 @@
 /* console - the site talks to the board over the USB serial line (115200), one line at a time:
  *   board  OWLOS READY flight-radar <version> <build> <mac>   at power on, and as the answer to OWLOS HELLO
- *   site   OWLOS SET {"ssid":"..","pass":"..","src":"free","key":"..","lat":48.9,"lon":18.0,"place":"..","country":"..",
+ *   site   OWLOS SET {"ssid":"..","pass":"..","src":"free","key":"..","lat":51.5,"lon":-0.1,"place":"..","country":"..",
  *                     "up":90,"flip":1,"theme":2,"look":1,"map":1}   (how the screen shows it, for a board without touch)
  *          a new home without "place" and "country": the board asks OpenStreetMap what it is called
  *          a network goes first in the five it remembers, {"forget":".."} takes one out

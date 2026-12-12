@@ -90,12 +90,17 @@ Two ports, one handler:
 static console_line_fn s_fn;
 static SemaphoreHandle_t s_one;                        // one line at a time, whichever port it came on
 
-typedef struct { char line[1024]; int n; } line_t;
+typedef struct { char line[1024]; int n, drop; } line_t;   // drop: a line too long, thrown away up to its end
 
 static void take(line_t *l, uint8_t ch)
 {
     if (ch == '\r') return;
     if (ch == '\n') {
+        if (l->drop) {                                 // the end of the one too long: the next line is a line again
+            l->drop = 0;
+            l->n = 0;
+            return;
+        }
         l->line[l->n] = 0;
         /* from "OWLOS " on: a reset (opening the port does one) leaves a few stray bytes in the
          * UART, and glued to the front of the first line they hid its command */
@@ -108,8 +113,13 @@ static void take(line_t *l, uint8_t ch)
         l->n = 0;
         return;
     }
+    if (l->drop) return;
     if (l->n < (int)sizeof l->line - 1) l->line[l->n++] = (char)ch;
-    else l->n = 0;                                     // too long for anything we know: drop it
+    else {                                             // too long for anything we know: all of it goes, to its end
+        l->n = 0;
+        l->drop = 1;
+        ESP_LOGW(TAG, "a line longer than %d bytes: thrown away", (int)sizeof l->line - 1);
+    }
 }
 ```
 
@@ -118,7 +128,9 @@ static void take(line_t *l, uint8_t ch)
 - Empty lines are skipped (`if (l->n && ...`): this is what lets the page send a `\n` first.
 - Finding `OWLOS ` inside the line came from a contributor (chipguyhere) in 0.14: stray bytes from a restart
   no longer hide the first command, even from a page that sends no `\n` first.
-- 1023 bytes a line, more is dropped silently. The FR24 key is up to 590: watch the sum when adding fields.
+- 1023 bytes a line. A longer one is dropped to its end, with a line in the log. Until 0.18 only its front went,
+  and the rest of the same line came in as a line of its own and was run (a code review, 2026-12-12; reasoned,
+  and run on the PC). The FR24 key is up to 590: watch the sum when adding fields.
 
 **UART0**: install the driver with an RX buffer only. The log keeps writing as it always did:
 
@@ -187,13 +199,18 @@ strings. `\uXXXX` goes back to UTF-8 (a letter written as its number), `\n \t \\
 SET, for `version.json` and for OpenStreetMap's answers. Fine for what we send, not a general parser. The
 other way, `json_esc()` in `main.c` escapes `"` and `\` and turns control characters into `?`.
 
-Two fixes it needed, both from the code:
+Four fixes it needed, all from the code:
 
 - `\u` reads up to four hex digits and no further. A text cut short after `\u` (Nominatim's answer is cut at
   2 KB) was read past its end, and a short one like `\u12"` took the closing quote with it. `\u` with no digit
   is left out.
 - `json_num` answers "not found" for NaN and infinity (`isfinite`): a NaN home passed every range check and was
   kept.
+- A letter past the first 65536 comes as two `\u` (a surrogate pair): joined into one UTF-8 letter of four bytes.
+  Each half was written as a letter of its own, six bytes that are no UTF-8. A half alone and `\u0000`, which
+  would end the text there, are left out (0.18, a code review; run on the PC).
+- `json_num` wants a digit, and in tens: `-` alone read as 0 and took a home to the equator, and `strtod` reads
+  `0x10` as 16 (0.18, the same review; run on the PC).
 
 ### The handler, in order
 

@@ -43,7 +43,8 @@ code, not seen run), **docs** (read), **reasoned** (worked out, not checked). A 
 The files:
 
 - `files/history.sh`: the history for the site, from git.
-- `files/site/`: the window's code as it runs on the radar's site: `history.js` (the window, the panel, the dial),
+- `files/site/`: the window's code as it ran on the radar's site on 2026-11-25 (the live one, in `site/`, has moved
+  on since): `history.js` (the window, the panel, the dial),
   `growth.js` (the code growing), `tower.js` (the tower, three.js r170), `win.js` (the site's own windows). It also
   needs three.js r170's `three.module.js` (MIT) beside them in `vendor/`.
 - `files/capture/`: `frame-step.js` (time stepped by hand, a frame saved), `sink.ps1` (the local folder the frames

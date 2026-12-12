@@ -2,9 +2,21 @@
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
+#include "esp_log.h"
 #include "nvs.h"
 
 #define NS "flight"        // nvs namespace
+
+static const char *TAG = "store";
+
+/* the write made, kept by the commit, the handle closed. one refused (the partition full, a flash error) was not
+ * seen before: the setting held until the next start and was gone then. now the log says so (a review of 2026-12-12) */
+static void kept(nvs_handle_t h, esp_err_t set, const char *what)
+{
+    const esp_err_t e = set == ESP_OK ? nvs_commit(h) : set;
+    if (e != ESP_OK) ESP_LOGW(TAG, "%s not kept in the flash: %s", what, esp_err_to_name(e));
+    nvs_close(h);
+}
 
 static int load_blob(const char *ns, const char *key, void *p, size_t len)
 {
@@ -20,9 +32,7 @@ static void save_blob(const char *key, const void *p, size_t len)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, key, p, len);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_blob(h, key, p, len), key);
 }
 
 static void load_str(nvs_handle_t h, const char *key, char *out, size_t cap)
@@ -95,11 +105,10 @@ void store_save_secrets(const secrets_t *s)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "ssid", s->ssid);
-    nvs_set_str(h, "pass", s->pass);
-    nvs_set_str(h, "key", s->key);
-    nvs_commit(h);
-    nvs_close(h);
+    esp_err_t e = nvs_set_str(h, "ssid", s->ssid);
+    if (e == ESP_OK) e = nvs_set_str(h, "pass", s->pass);
+    if (e == ESP_OK) e = nvs_set_str(h, "key", s->key);
+    kept(h, e, "the WiFi and the key");                // their names only: what they hold never goes to the log
 }
 
 /* the first network stays in "ssid" and "pass", where every version looks for it: a board that
@@ -147,9 +156,7 @@ void store_save_screen(int profile)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u8(h, "screen", (uint8_t)profile);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_u8(h, "screen", (uint8_t)profile), "screen");
 }
 
 void store_load_watch(char *text, int cap)
@@ -165,9 +172,7 @@ void store_save_watch(const char *text)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "watch", text);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_str(h, "watch", text), "watch");
 }
 
 /* the LED's settings as the versions before 4 kept them: six events, no WEATHER. version 2 ended
@@ -417,7 +422,5 @@ void store_save_ran(uint32_t s)
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_u32(h, "ran", s);
-    nvs_commit(h);
-    nvs_close(h);
+    kept(h, nvs_set_u32(h, "ran", s), "ran");
 }

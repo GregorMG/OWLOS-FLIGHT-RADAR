@@ -238,13 +238,17 @@ static void field(ui_t *u, canvas_t *cv)
         }
     }
     if ((u->now / 500u) & 1) gfx_vline(cv, px + 1, y + 5, y + h - 6, C_FOCUS, 230);   // where the next letter goes
-    static const char *const HINT[3] = { "PASSWORD", "HOME", "NONE: NOTHING WATCHED" };
+    /* one for each kb_mode (ui.h): KB_SHIPS came later and had none, its page read past the end and showed CANCEL
+     * for its heading (a review of 2026-12-12). counted: a mode added without its words stops the build */
+    static const char *const HINT[] = { "PASSWORD", "HOME", "NONE: NOTHING WATCHED", "PORT OR TOWN" };
+    _Static_assert(sizeof HINT / sizeof HINT[0] == KB_SHIPS + 1, "a hint for every kb_mode");
     if (!n) micro_text(cv, x + w - 8 - micro_width(HINT[u->kb_mode], 1), y + (h - 5) / 2, HINT[u->kb_mode], C_QUIET, 220, 1);
 }
 
 void keys_draw(ui_t *u, canvas_t *cv)
 {
-    static const char *const HEAD[3] = { "WIFI PASSWORD", "HOME", "WATCH" };
+    static const char *const HEAD[] = { "WIFI PASSWORD", "HOME", "WATCH", "SHIPS" };   // one each kb_mode, as HINT
+    _Static_assert(sizeof HEAD / sizeof HEAD[0] == KB_SHIPS + 1, "a heading for every kb_mode");
     page_header(cv, HEAD[u->kb_mode], NULL, C_FOCUS);
     field(u, cv);
     for (int row = 0; row < 4; row++) {

@@ -987,8 +987,8 @@ int main(int argc, char **argv)
     // live: what it looks like with settings and WiFi
     ui.net.demo = 0;
     ui.net.configured = ui.net.wifi = 1;
-    snprintf(ui.net.ssid, sizeof ui.net.ssid, "Kirin82");
-    snprintf(ui.net.ip, sizeof ui.net.ip, "192.168.1.57");
+    snprintf(ui.net.ssid, sizeof ui.net.ssid, "HomeNet");   // no real network's name in a shot (AGENTS.md rule 7)
+    snprintf(ui.net.ip, sizeof ui.net.ip, "192.168.0.100");   // and no board's own address
     snprintf(ui.net.server, sizeof ui.net.server, "ADSB.LOL");
     ui.cfg.range = 50;
     fly(30);
@@ -1227,7 +1227,7 @@ int main(int argc, char **argv)
     {
         // SET UP WIFI: the networks it hears, then a password typed on the keyboard
         static const ap_t APS[] = {
-            { "Kirin82", -48, 0 }, { "OWL-GUEST", -61, 1 }, { "Office-5G", -70, 0 }, { "Cafe Corner", -77, 0, 1 },
+            { "HomeNet", -48, 0 }, { "OWL-GUEST", -61, 1 }, { "Office-5G", -70, 0 }, { "Cafe Corner", -77, 0, 1 },
             { "DIRECT-7B-Printer", -83, 0 }, { "FreeWiFi Station", -88, 1 },
         };
         const demo_box_t d = demo_box(&ui);

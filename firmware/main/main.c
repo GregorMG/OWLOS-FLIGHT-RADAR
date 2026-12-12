@@ -1602,14 +1602,12 @@ static void on_line(const char *line)
 #if RADAR_OVERLAY
     // the test sky (see skyplay_load): bit 0 keep the sky now, bits 1.. 1 off / 2 on, 0 leave
 #if DISP_JC8012
-#if DISP_JC8012
     if (!strcmp(line, "OWLOS NOPACE")) {               // TEMP: the moving layer's builds not paced to the panel for 20 s
         extern volatile int64_t g_nopace_until;
         g_nopace_until = esp_timer_get_time() + 20000000;
         ESP_LOGI(TAG, "TEMP pacing test: the layer's builds unpaced for 20 s, from now");
         return;
     }
-#endif
     if (!strcmp(line, "OWLOS SCROLLTEST")) { extern volatile uint32_t g_scrolltest_at; g_scrolltest_at = now_ms() | 1; return; }
 #endif
     if (!strcmp(line, "OWLOS SKYSAVE")) { s_skysave = 1; if (s_fetch) xTaskNotifyGive(s_fetch); return; }
@@ -1707,6 +1705,9 @@ static void on_set(const char *j, secrets_t *sec, nets_t *nets)
      * as they are then (set_cfg, set_opt, set_light): written back whole, the copy taken here undid what another
      * task did meanwhile - geocode's town, the screen's WiFi page (the 2026-11-27 review) */
     const int home = set_cfg(j, &c, sec->key[0] != 0);
+    /* a home off the Earth: nothing of this SET is taken. the check stood after the others had been put in and kept,
+     * so the site heard an error for a SET that was half kept (a review of 2026-12-12) */
+    if (c.lat < -90 || c.lat > 90 || c.lon < -180 || c.lon > 180) { printf("OWLOS ERR home is not on Earth\n"); return; }
     scope_opt_t opt;                                   // the radar's options
     lock();
     opt = s_opt;
@@ -1855,7 +1856,6 @@ static void on_set(const char *j, secrets_t *sec, nets_t *nets)
 #if LCD_PROFILES
     if (json_num(j, "screen", &v) && v >= 0 && v < LCD_PROFILES) s_screen_set = (int)v;   // the screen's start-up, board.h LCD_PROFILES: on the CYD 0 v1, 1 v2, 2 v3
 #endif
-    if (c.lat < -90 || c.lat > 90 || c.lon < -180 || c.lon > 180) { printf("OWLOS ERR home is not on Earth\n"); return; }
     lock();
     if (wifi && sec->ssid[0]) nets_put(&s_nets, sec->ssid, sec->pass);
     else if (wifi) nets_forget(&s_nets, s_sec.ssid);    // "ssid":"": the one in use goes, the next takes its place

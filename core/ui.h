@@ -264,7 +264,7 @@ typedef struct {
     char     wifi_pass[65];    /* while it is typed. ui_cmd_t.wifi hands it over */
     char     home_text[64];    /* a town, a postcode or "lat lon". ui_cmd_t.home hands it over */
     char     watch_text[WATCH_TEXT];   /* the watch list being typed. ui_cmd_t.watch hands it over */
-    uint8_t  kb_mode;          /* KB_PASS, KB_HOME, KB_WATCH: what the keyboard types */
+    uint8_t  kb_mode;          /* KB_PASS, KB_HOME, KB_WATCH, KB_SHIPS: what the keyboard types */
     watchlist_t watch;         /* the firmware's list, copied in like net: for SET */
     light_cfg_t light;         /* what lights the LED on the back (core/light.h), SET's LED rows */
     uint8_t  help;             /* counted on the site's map of boards: 0 never asked, 1 yes, 2 no. SET's COUNT ME */

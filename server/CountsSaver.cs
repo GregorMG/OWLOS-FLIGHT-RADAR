@@ -32,7 +32,8 @@ public sealed class CountsSaver : BackgroundService
     /// <summary>
     /// The counts kept, read back. A file that does not read as counts is moved aside, not deleted, and the
     /// service starts from none: a service that would not start at all counts nothing, and goes round and
-    /// round under systemd.
+    /// round under systemd. A file it may not read or move (its rights, the disk) does stop the start, and on
+    /// purpose: started from none, the first save would write none over the counts it holds.
     /// </summary>
     public override Task StartAsync(CancellationToken cancellationToken)
     {

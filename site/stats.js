@@ -28,7 +28,7 @@ function server() {
 const IGNORED = new Set(['RU']);
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const regionName = (() => {
   try {
     const names = new Intl.DisplayNames(['en'], { type: 'region' });

@@ -33,7 +33,7 @@ const SPRING_Z = 0.72;                                 // and how damped: a litt
 const SWEEP_S = 6;                                     // a turn of the beam
 const NEAR_PX = 8;                                     // how near a line the pointer picks its board
 
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // CHANGES.md's `code` and **bold**, the rest as text
 const inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

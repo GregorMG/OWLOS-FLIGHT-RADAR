@@ -651,7 +651,9 @@ int sky_read_end(sky_reader_t *r, sky_t *s)
         made = r->made;
         dated = 1;
     }
-    int32_t shift = -newest;                           // no clock: FR24's newest taken as fixed when it was asked
+    /* no clock: FR24's newest taken as fixed when it was asked. INT32_MIN has no minus in 32 bits (a review of
+     * 2026-12-12): never met, every answer has a time newer than that */
+    int32_t shift = newest == INT32_MIN ? INT32_MAX : -newest;
     if (dated) {
         /* our clock less the server's, and the time the answer took: the least of it is the truest, the
          * answer that came the quickest. 1 ms more an answer for the two clocks' drift. one more than a

@@ -143,6 +143,16 @@ public sealed class Published : BackgroundService
         {
             _log.LogWarning("the site's versions not read: {Message}", e.Message);
         }
+        catch (UriFormatException e)
+        {
+            // a VersionsUrl that is no address: said every time, the service goes on (it stopped the host before,
+            // and a flash asked meanwhile had no answer; the review of 2026-12-12)
+            _log.LogWarning("the site's versions not read: VersionsUrl is no address ({Message})", e.Message);
+        }
+        catch (InvalidOperationException e)
+        {
+            _log.LogWarning("the site's versions not read: {Message}", e.Message);   // a VersionsUrl without http(s)://
+        }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
             _log.LogWarning("the site's versions not read: no answer in 20 s");

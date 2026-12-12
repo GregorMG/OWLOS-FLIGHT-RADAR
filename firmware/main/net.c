@@ -37,6 +37,12 @@ static SemaphoreHandle_t s_lock;
 static nets_t s_nets;
 static int    s_at;
 static char   s_name[33];
+/* the name and the address are written on the event task and read by the screen's: copied under this, a name half
+ * changed was never read (a review of 2026-12-12) */
+static portMUX_TYPE s_str_mux = portMUX_INITIALIZER_UNLOCKED;
+/* a network whose access point has only WEP or the first WPA: it is let in at that, for as long as the board runs.
+ * the others are joined at WPA2 and up, so one of the same name and weaker security beside them is not taken */
+static uint8_t s_weak[NETS_KEPT];
 
 /* looking round for networks, for the screen's WiFi page. the driver will not look while it is
  * joining, and with a network set that is not there it joins every two seconds: the joining
@@ -98,7 +104,9 @@ static int apply(int at)
     // the driver's fields need no ending zero when full: a 32 letter name fills all 32
     memcpy(wc.sta.ssid, n->ssid, strnlen(n->ssid, sizeof wc.sta.ssid));
     memcpy(wc.sta.password, n->pass, strnlen(n->pass, sizeof wc.sta.password));
-    wc.sta.threshold.authmode = n->pass[0] ? WIFI_AUTH_WEP : WIFI_AUTH_OPEN;
+    /* WPA2 and up: WEP took any access point of that name with any security, one set up beside the router too (a
+     * review of 2026-12-12). a router that has only WEP or WPA answers 211, and retry lets it in at that */
+    wc.sta.threshold.authmode = !n->pass[0] ? WIFI_AUTH_OPEN : s_weak[at] ? WIFI_AUTH_WEP : WIFI_AUTH_WPA2_PSK;
     /* a network served by several access points (chipguyhere, every board): look on every channel and
      * join the strongest. ESP-IDF's default takes the first it hears, the lowest channel, which here was
      * one far off (-85 dBm) with another 3 m away (-47 dBm) */
@@ -108,7 +116,9 @@ static int apply(int at)
     if (esp_wifi_set_config(WIFI_IF_STA, &wc) != ESP_OK) return 0;
     s_why = WHY_NONE;                                 // a new network: nothing known about it yet
     s_at = at;
+    taskENTER_CRITICAL(&s_str_mux);
     memcpy(s_name, n->ssid, sizeof s_name);
+    taskEXIT_CRITICAL(&s_str_mux);
     return 1;
 }
 
@@ -140,7 +150,15 @@ static void retry(void *arg)
 #endif
     if (xSemaphoreTake(s_lock, 0) != pdTRUE) return;
     if (s_have_ssid && s_scan != SCAN_RUNNING && !s_up) {
-        if (s_retry_reason != WIFI_REASON_ASSOC_LEAVE) next_network();   // that one is the board's own doing
+        const int weak = s_retry_reason == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD ||
+                         s_retry_reason == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY;
+        if (weak && s_nets.n[s_at].pass[0] && !s_weak[s_at]) {   // the router is there, with an older security
+            s_weak[s_at] = 1;
+            ESP_LOGW(TAG, "network %d of %d has only WEP or the first WPA: joined at that", s_at + 1, s_nets.count);
+            apply(s_at);
+        } else if (s_retry_reason != WIFI_REASON_ASSOC_LEAVE) {
+            next_network();                            // ASSOC_LEAVE is the board's own doing
+        }
         esp_wifi_connect();
     }
     xSemaphoreGive(s_lock);
@@ -153,7 +171,9 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (s_have_ssid) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         s_up = 0;
+        taskENTER_CRITICAL(&s_str_mux);
         s_ip[0] = 0;
+        taskEXIT_CRITICAL(&s_str_mux);
         const wifi_event_sta_disconnected_t *d = data;
         int reason = d ? d->reason : -1;
         // the password is wrong, or there is nobody of that name. the screen says which
@@ -180,7 +200,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (s_have_ssid && !s_up) esp_wifi_connect(); // back to joining
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *e = data;
-        snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&e->ip_info.ip));
+        char ip[sizeof s_ip];
+        snprintf(ip, sizeof ip, IPSTR, IP2STR(&e->ip_info.ip));
+        taskENTER_CRITICAL(&s_str_mux);
+        memcpy(s_ip, ip, sizeof s_ip);
+        taskEXIT_CRITICAL(&s_str_mux);
         s_up = 1;
         s_why = WHY_NONE;
         s_heard_at = (uint32_t)(esp_timer_get_time() / 1000) | 1u;   // a join starts the count afresh (deaf_note)
@@ -251,6 +275,7 @@ void net_start(const nets_t *l)
 #endif
     s_lock = xSemaphoreCreateMutex();
     s_nets = *l;
+    memset(s_weak, 0, sizeof s_weak);
 #if TLS_HOLD
     tls_memory();
 #endif
@@ -285,6 +310,7 @@ void net_reconnect(const nets_t *l)
     if (s_retry) esp_timer_stop(s_retry);              // a try for the old network pending: this one replaces it
     esp_wifi_disconnect();
     s_nets = *l;
+    memset(s_weak, 0, sizeof s_weak);                  // another list: each network is asked for WPA2 again
     if (!apply(0)) ESP_LOGW(TAG, "the WiFi driver did not take the new settings");
     xSemaphoreGive(s_lock);
     if (s_have_ssid) esp_wifi_connect();
@@ -293,9 +319,25 @@ void net_reconnect(const nets_t *l)
 
 int net_up(void) { return s_up; }
 
-void net_ssid(char *buf, int cap) { snprintf(buf, (size_t)cap, "%s", s_name); }
+void net_ssid(char *buf, int cap)
+{
+    char name[sizeof s_name];
+    taskENTER_CRITICAL(&s_str_mux);
+    memcpy(name, s_name, sizeof name);
+    taskEXIT_CRITICAL(&s_str_mux);
+    name[sizeof name - 1] = 0;
+    snprintf(buf, (size_t)cap, "%s", name);
+}
 
-void net_ip(char *buf, int cap) { snprintf(buf, (size_t)cap, "%s", s_ip); }
+void net_ip(char *buf, int cap)
+{
+    char ip[sizeof s_ip];
+    taskENTER_CRITICAL(&s_str_mux);
+    memcpy(ip, s_ip, sizeof ip);
+    taskEXIT_CRITICAL(&s_str_mux);
+    ip[sizeof ip - 1] = 0;
+    snprintf(buf, (size_t)cap, "%s", ip);
+}
 
 void net_time_start(void)
 {
@@ -362,7 +404,7 @@ static int get_raw(const char *url, const char *bearer, net_sink_fn sink, void *
         }
         return -1;
     }
-    char host[48];
+    char host[48] = "";                                 // all 48 copied below, the end after the name too
     host_of(url, host, sizeof host);
     int k = -1, old = 0;
     for (int i = 0; i < KEEP_N; i++) {
@@ -491,11 +533,21 @@ static int get_raw(const char *url, const char *bearer, net_sink_fn sink, void *
         esp_http_client_fetch_headers(h);
         *status = esp_http_client_get_status_code(h);
         len = 0;
+        int r = 0;
         while (*status == 200) {
-            int r = esp_http_client_read(h, buf, sizeof buf);
+            r = esp_http_client_read(h, buf, sizeof buf);
             if (r <= 0) break;
             sink(ctx, buf, r);
             len += r;
+        }
+        /* an answer that broke off in the middle is no answer, as on the boards above: the reading only stopped, and
+         * part of the planes or of the weather was taken for all of it (a review of 2026-12-12). how long it is comes
+         * with it, its length or its chunks; one with neither is taken as it came */
+        if (*status == 200 && (r < 0 || ((esp_http_client_is_chunked_response(h) || esp_http_client_get_content_length(h) >= 0) &&
+                                         !esp_http_client_is_complete_data_received(h)))) {
+            ESP_LOGW(TAG, "the answer broke off after %d bytes", len);
+            *status = 0;
+            len = -1;
         }
     }
     esp_http_client_close(h);

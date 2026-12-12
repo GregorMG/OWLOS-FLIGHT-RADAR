@@ -239,6 +239,19 @@ A desktop of six apps on the flat touch boards and the 4.2" e-paper, and of four
   The owner's log on the beta: the chip answered every step of a fade and still left some undone, so the
   light came late or stayed where it was. Not run on a 7B here.
 
+- Fixes from a code review of the beta. SHIPS' keyboard has its own heading, SHIPS: it read past the end
+  of a list and showed CANCEL there. On the boards without PSRAM an answer that breaks off half way is no
+  longer taken for all of it: the planes, the weather and the ships keep what they had and ask again, as
+  the boards with PSRAM did. A WiFi network with a password is joined at WPA2 or better, so an access point
+  of the same name with weaker security beside the router is not taken; a router that has only WEP or the
+  first WPA still is, a few seconds later, once it has said so. A SET whose home is not on the Earth now
+  changes nothing; before, what came ahead of that check was kept. A console line longer than 1023 bytes
+  is dropped to its end, where its tail ran as a line of its own. A letter past the first 65536 in a name
+  comes in whole, `\u0000` is left out, and a number in a SET must be a number in tens. The log says when
+  the flash refused a setting. Run here on the round ESP32-C3: it joined at WPA2, and a build made to ask a
+  WPA2 router for WPA3 heard the refusal, let the router in at what it has and joined; a SET whose home was
+  off the Earth and a line of 1100 bytes changed nothing on it.
+
 ## 0.17
 
 A page beside the weather's dial, the plane's type in its label, a smooth sweep on the 5" CrowPanel Advance, looks that take turns, three new boards, one of them e-paper.

@@ -17,7 +17,7 @@ const NEAR_PX = 14;
 const COLOUR = { own: '#7dffa8', idle: '#4fc8ff', merged: '#7dffa8', open: '#ffb848', closed: '#8aa3bd' };
 const DAY = 86400;
 
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const date = (s) => (s ? new Date(s * 1000).toISOString().slice(0, 10) : '');
 const el = (name, attrs, parent) => {

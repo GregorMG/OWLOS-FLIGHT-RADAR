@@ -24,12 +24,17 @@ static const char *TAG = "console";
 static console_line_fn s_fn;
 static SemaphoreHandle_t s_one;                        // one line at a time, whichever port it came on
 
-typedef struct { char line[1024]; int n; } line_t;
+typedef struct { char line[1024]; int n, drop; } line_t;   // drop: a line too long, thrown away up to its end
 
 static void take(line_t *l, uint8_t ch)
 {
     if (ch == '\r') return;
     if (ch == '\n') {
+        if (l->drop) {                                 // the end of the one too long: the next line is a line again
+            l->drop = 0;
+            l->n = 0;
+            return;
+        }
         l->line[l->n] = 0;
         /* (chipguyhere) from "OWLOS " on: a reset (opening the port does one) leaves a few stray bytes in the
          * UART, and glued to the front of the first line they hid its command */
@@ -42,8 +47,15 @@ static void take(line_t *l, uint8_t ch)
         l->n = 0;
         return;
     }
+    if (l->drop) return;
     if (l->n < (int)sizeof l->line - 1) l->line[l->n++] = (char)ch;
-    else l->n = 0;                                     // too long for anything we know: drop it
+    else {
+        /* too long for anything we know: all of it goes, to its end. only the front was dropped before, and the
+         * rest of the same line came in as a line of its own and was run (a review of 2026-12-12) */
+        l->n = 0;
+        l->drop = 1;
+        ESP_LOGW(TAG, "a line longer than %d bytes: thrown away", (int)sizeof l->line - 1);
+    }
 }
 
 static void uart_task(void *arg)
@@ -163,11 +175,30 @@ int json_str(const char *json, const char *key, char *out, int cap)
             p += k;
             if (k == 1) continue;                      // \u and no number: left out
             unsigned cp = (unsigned)strtoul(hex, NULL, 16);
-            char u8[3];
-            int len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : 3;
+            /* a letter past the first 65536 comes as two (a surrogate pair, \ud83d\ude00): one letter of four bytes.
+             * each half was written as a letter of its own before, six bytes that are no UTF-8. a half alone, and
+             * \u0000, which would end the text there, are left out (a review of 2026-12-12) */
+            if (cp >= 0xD800 && cp <= 0xDBFF && p[0] == '\\' && p[1] == 'u') {
+                int k2 = 2;
+                while (k2 < 6 && isxdigit((unsigned char)p[k2])) k2++;
+                char lo_hex[5] = { 0 };
+                memcpy(lo_hex, p + 2, (size_t)(k2 - 2));
+                const unsigned lo = k2 == 6 ? (unsigned)strtoul(lo_hex, NULL, 16) : 0u;
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+                    p += k2;
+                }
+            }
+            if (cp == 0 || (cp >= 0xD800 && cp <= 0xDFFF)) continue;
+            char u8[4];
+            int len = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
             if (len == 1) u8[0] = (char)cp;
             else if (len == 2) { u8[0] = (char)(0xC0 | cp >> 6); u8[1] = (char)(0x80 | (cp & 63)); }
-            else { u8[0] = (char)(0xE0 | cp >> 12); u8[1] = (char)(0x80 | (cp >> 6 & 63)); u8[2] = (char)(0x80 | (cp & 63)); }
+            else if (len == 3) { u8[0] = (char)(0xE0 | cp >> 12); u8[1] = (char)(0x80 | (cp >> 6 & 63)); u8[2] = (char)(0x80 | (cp & 63)); }
+            else {
+                u8[0] = (char)(0xF0 | cp >> 18); u8[1] = (char)(0x80 | (cp >> 12 & 63));
+                u8[2] = (char)(0x80 | (cp >> 6 & 63)); u8[3] = (char)(0x80 | (cp & 63));
+            }
             if (n + len < cap) { memcpy(out + n, u8, (size_t)len); n += len; }
             continue;
         }
@@ -186,6 +217,11 @@ int json_num(const char *json, const char *key, double *out)
 {
     const char *p = field(json, key);
     if (!p || (*p != '-' && (*p < '0' || *p > '9'))) return 0;
-    *out = strtod(p, NULL);
+    char *end;
+    *out = strtod(p, &end);
+    /* a number, and in tens: "-" alone read as 0 and took the home to the equator, and strtod reads 0x10 as 16
+     * (a review of 2026-12-12) */
+    if (end == p) return 0;
+    for (const char *q = p; q < end; q++) if (*q == 'x' || *q == 'X') return 0;
     return isfinite(*out);                             // not -nan or -inf: a NaN home passed every range check and was kept
 }
