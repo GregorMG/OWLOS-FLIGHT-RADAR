@@ -33,7 +33,7 @@
 #define PIN_LCD_DC     2
 #define PIN_LCD_CS    15
 #define PIN_LCD_RST   (-1)      // tied high, so software reset only
-#define PIN_LCD_BL    21        // backlight, PWM
+#define PIN_LCD_BL    27        // backlight, PWM
 #define LCD_SPI_HZ    (40 * 1000 * 1000)   // 80 MHz APB / 2. ViewOwl asks for 50, the divider ends up here anyway
 #define LCD_MADCTL    0xE8      // landscape for this panel: MY|MX|MV|BGR, same as ViewOwl
 #define DISP_STRIP    24        // rows a strip: 240 / 24 = 10 strips
@@ -45,9 +45,9 @@
 /* XPT2046 has its own pins here, we bit-bang it, cheap and the LCD bus stays free.
  * 36 and 39 are input only pins */
 #define TOUCH_XPT_BITBANG 1
-#define PIN_T_CLK     25
-#define PIN_T_MOSI    32
-#define PIN_T_MISO    39
+#define PIN_T_CLK     14
+#define PIN_T_MOSI    13
+#define PIN_T_MISO    12
 #define PIN_T_CS      33
 #define PIN_T_IRQ     36
 #define PIN_BUTTON     0        // BOOT
